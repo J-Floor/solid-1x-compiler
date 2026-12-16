@@ -347,86 +347,37 @@ function platformArchSuffix() {
   return null;
 }
 
+// The only binding this package loads is `compiler.<platform>.node` beside
+// this file, and only after its bytes hash to the SHA-256 recorded next to it
+// in `compiler.<platform>.node.sha256` (written by `scripts/stamp-binding.mjs`
+// after every build, and shipped with packaged distributions). There is no
+// environment override, registry package or WASI fallback: a missing or
+// mismatched binding is an error, never a different compiler.
 function requireBinding() {
-  const explicit = process.env.DOM_EXPRESSIONS_COMPILER_NATIVE;
-  if (explicit) return require(explicit);
-
-  const forceWasi = process.env.NAPI_RS_FORCE_WASI;
-  if (forceWasi === "true" || forceWasi === "error") {
-    const wasi = requireWasi();
-    if (wasi) return wasi;
-    if (forceWasi === "error") {
-      throw new Error("WASI binding not found and NAPI_RS_FORCE_WASI is set to error");
-    }
-  }
-
-  let nativeError;
   const suffix = platformArchSuffix();
-
-  // Local builds (napi build output) take precedence for development.
-  const localCandidates = [];
-  if (suffix) localCandidates.push(`compiler.${suffix}.node`);
-  localCandidates.push("compiler.node");
-  for (const file of localCandidates) {
-    const full = path.join(__dirname, file);
-    if (fs.existsSync(full)) {
-      try {
-        return require(full);
-      } catch (error) {
-        nativeError = error;
-        break;
-      }
-    }
+  if (!suffix) {
+    throw new Error(
+      `@dom-expressions/compiler has no native binding for ${process.platform}-${process.arch}`
+    );
   }
-
-  if (!nativeError && suffix) {
-    const packageName = `@dom-expressions/compiler-${suffix}`;
-    try {
-      return require(packageName);
-    } catch (error) {
-      if (!isMissingPackage(error, packageName)) nativeError = error;
-    }
-  }
-
-  const wasi = requireWasi();
-  if (wasi) return wasi;
-
-  if (nativeError) {
-    nativeError.message +=
-      "\nThe native binding could not be loaded and the optional " +
-      "@dom-expressions/compiler-wasm32-wasi fallback is not installed.";
-    throw nativeError;
-  }
-
-  throw new Error(
-    `Could not find an @dom-expressions/compiler binding for ${process.platform}-${process.arch}` +
-      (suffix
-        ? ` (expected @dom-expressions/compiler-${suffix}, @dom-expressions/compiler-wasm32-wasi, or a local build)`
-        : " (no prebuilt binary is published for this platform)") +
-      ". Install with WASM support or run `pnpm run build` in packages/compiler."
-  );
-}
-
-function requireWasi() {
-  const localWasi = path.join(__dirname, "compiler.wasi.cjs");
-  if (fs.existsSync(localWasi)) return require(localWasi);
-
-  const packageName = "@dom-expressions/compiler-wasm32-wasi";
+  const binary = path.join(__dirname, `compiler.${suffix}.node`);
+  let expected;
   try {
-    return require(packageName);
+    expected = fs.readFileSync(`${binary}.sha256`, "utf8").trim();
   } catch (error) {
-    if (!isMissingPackage(error, packageName)) throw error;
-    return null;
+    if (error.code !== "ENOENT") throw error;
+    throw new Error(
+      `@dom-expressions/compiler: ${binary}.sha256 is missing. Build the binding with ` +
+        "`pnpm run build` (which records its digest) or install a packaged distribution."
+    );
   }
-}
-
-function isMissingPackage(error, packageName) {
-  return (
-    error &&
-    error.code === "MODULE_NOT_FOUND" &&
-    typeof error.message === "string" &&
-    error.message.includes(`'${packageName}'`)
-  );
+  const actual = require("crypto").createHash("sha256").update(fs.readFileSync(binary)).digest("hex");
+  if (actual !== expected) {
+    throw new Error(
+      `@dom-expressions/compiler: ${binary} hashes to ${actual}, but its recorded digest is ${expected}`
+    );
+  }
+  return require(binary);
 }
 
 module.exports = {

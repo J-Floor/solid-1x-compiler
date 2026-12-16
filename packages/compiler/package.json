@@ -25,8 +25,8 @@
     "README.md"
   ],
   "scripts": {
-    "build": "napi build --release --strip --manifest-path ./Cargo.toml",
-    "build:debug": "napi build --manifest-path ./Cargo.toml",
+    "build": "napi build --platform --release --strip --manifest-path ./Cargo.toml && node scripts/stamp-binding.mjs",
+    "build:debug": "napi build --platform --manifest-path ./Cargo.toml && node scripts/stamp-binding.mjs",
     "bench": "pnpm run build && node scripts/bench.mjs",
     "lint": "cargo clippy --manifest-path ./Cargo.toml -- -D warnings",
     "test": "pnpm run test:rust && pnpm run build:debug && jest --no-cache",

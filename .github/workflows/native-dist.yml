@@ -1,0 +1,85 @@
+# Packaged native distributions of the compiler for consumers that pin
+# release assets by digest (J-OS: packages/native/pin.json). One archive per
+# target: index.js, types.d.ts, package.json, the binding and its SHA-256.
+# index.js loads that binding and nothing else.
+#
+# A tag `jos-v<version>` publishes the archives and SHA256SUMS to the release
+# of that tag. Archives are built with fixed ordering, owners and timestamps.
+name: native-dist
+
+on:
+  push:
+    tags: ["jos-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: linux-x64-gnu
+            runner: ubuntu-24.04
+          - target: linux-arm64-gnu
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: macos-15
+          - target: darwin-x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # --ignore-scripts: the Babel oracle's `prepare` script is not needed to
+      # build or package the binding.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the binding
+        working-directory: packages/compiler
+        run: pnpm run build
+      - name: Loader tests
+        working-directory: packages/compiler
+        run: pnpm exec jest __tests__/binding-loader.test.js __tests__/transform.test.js
+      - name: Stage and archive
+        run: |
+          name="dom-expressions-compiler-${{ matrix.target }}"
+          mkdir -p "out/$name"
+          cd packages/compiler
+          cp index.js types.d.ts package.json "compiler.${{ matrix.target }}.node" \
+            "compiler.${{ matrix.target }}.node.sha256" ../../LICENSE "../../out/$name/"
+          cd ../../out
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf "$name.tar" "$name" 2>/dev/null \
+            || gtar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf "$name.tar" "$name"
+          gzip -n -9 "$name.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dom-expressions-compiler-${{ matrix.target }}
+          path: out/dom-expressions-compiler-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/jos-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum dom-expressions-compiler-*.tar.gz | tee SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Packaged compiler bindings; pin by SHA256SUMS."
