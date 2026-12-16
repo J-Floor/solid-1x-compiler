@@ -28,8 +28,12 @@ jobs:
             os: ubuntu-24.04
           - platform: linux-arm64
             os: ubuntu-24.04-arm
+          # GitHub often cannot place macOS arm64 jobs ("not acquired by
+          # Runner"), so an Intel runner cross-compiles the arm64 binding.
           - platform: darwin-arm64
-            os: macos-15
+            os: macos-15-intel
+            rust_target: aarch64-apple-darwin
+            cross: true
           - platform: darwin-x64
             os: macos-15-intel
     steps:
@@ -41,27 +45,41 @@ jobs:
       # cache: a release builds from the tagged source alone.
       - name: Install the pinned Rust toolchain
         shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
           test -n "$channel"
           rustup toolchain install "$channel" --profile minimal --no-self-update
           rustup default "$channel"
+          if [ -n "$RUST_TARGET" ]; then
+            rustup target add "$RUST_TARGET"
+          fi
           rustc --version
 
       - name: Build the distribution
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           set -euo pipefail
           mkdir -p dist
           packages/compiler/scripts/build-dist.sh "$PLATFORM" dist | tee "dist/pin-row-$PLATFORM.json"
 
       - name: The packaged binding loads and compiles
+        if: ${{ !matrix.cross }}
         shell: bash
         run: |
           node -e 'const c = require("./packages/compiler"); if (!c.transform("<a/>", { moduleName: "r-dom", filename: "/x.jsx" }).code.includes("_$template")) process.exit(1)'
+
+      - name: Verify cross-compiled binding architecture
+        if: ${{ matrix.cross }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file packages/compiler/compiler.darwin-arm64.node | grep -q 'arm64'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
