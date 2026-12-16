@@ -27,11 +27,18 @@ export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$root=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 
 cd "$compiler"
-cargo build --release --locked
-target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+if [ -n "${RUST_TARGET:-}" ]; then
+  cargo build --release --locked --target "$RUST_TARGET"
+  target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  artifact="$target_dir/$RUST_TARGET/release/$library"
+else
+  cargo build --release --locked
+  target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  artifact="$target_dir/release/$library"
+fi
 binary="compiler.$suffix.node"
-cp "$target_dir/release/$library" "$binary"
-node scripts/stamp-binding.mjs >/dev/null
+cp "$artifact" "$binary"
+node scripts/stamp-binding.mjs "$platform" >/dev/null
 
 name="dom-expressions-compiler-$suffix"
 stage="$(mktemp -d)"

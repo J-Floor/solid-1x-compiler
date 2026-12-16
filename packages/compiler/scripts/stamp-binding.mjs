@@ -11,8 +11,9 @@ const SUFFIXES = {
   "linux-arm64": "linux-arm64-gnu",
   "win32-x64": "win32-x64-msvc",
 };
-const suffix = SUFFIXES[`${process.platform}-${process.arch}`];
-if (!suffix) throw new Error(`no native binding for ${process.platform}-${process.arch}`);
+const key = process.argv[2] || `${process.platform}-${process.arch}`;
+const suffix = SUFFIXES[key];
+if (!suffix) throw new Error(`no native binding for ${key}`);
 const binary = join(dirname(fileURLToPath(import.meta.url)), "..", `compiler.${suffix}.node`);
 const digest = createHash("sha256").update(readFileSync(binary)).digest("hex");
 writeFileSync(`${binary}.sha256`, `${digest}\n`);
