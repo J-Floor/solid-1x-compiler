@@ -33,19 +33,90 @@ impl<'a> AstDomTransform<'a, '_> {
         // from its own reference, not an outer marker.
         let saved_anchor = self.hydration_walk_anchor.take();
         let saved_walk = self.last_child_walk.take();
-        let result = self.lower_dom_children_inner(
-            element,
-            tag_name,
-            element_id,
-            close_context,
-            template,
-            declarations,
-            operations,
-            dynamics,
-        );
+        let saved_placeholder = self.next_placeholder.take();
+        let saved_walk_names = std::mem::take(&mut self.child_walk_names);
+        let saved_pending = std::mem::take(&mut self.pending_markers);
+        let operations_start = operations.len();
+        let result = self
+            .lower_dom_children_inner(
+                element,
+                tag_name,
+                element_id,
+                close_context,
+                template,
+                declarations,
+                operations,
+                dynamics,
+            )
+            .map(|()| {
+                self.resolve_pending_markers(
+                    element.span,
+                    element_id,
+                    declarations,
+                    &mut operations[operations_start..],
+                );
+            });
         self.hydration_walk_anchor = saved_anchor;
         self.last_child_walk = saved_walk;
+        self.next_placeholder = saved_placeholder;
+        self.child_walk_names = saved_walk_names;
+        self.pending_markers = saved_pending;
         result
+    }
+
+    fn record_child_walk(&mut self, name: String, index: usize) {
+        self.child_walk_names.push((index, name.clone()));
+        self.last_child_walk = Some((name, index));
+    }
+
+    /// A marker for the template node at `index` of the current parent, which
+    /// is walked later in the child loop. Resolved to that node's walk
+    /// variable once the parent's children are lowered.
+    fn deferred_marker(&mut self, span: oxc_span::Span, index: usize) -> Expression<'a> {
+        // A NUL byte cannot appear in a source identifier, so the placeholder
+        // never collides with user code and fails loudly if left unresolved.
+        let placeholder = format!("\0marker{}", self.pending_marker_index);
+        self.pending_marker_index += 1;
+        self.pending_markers.push((placeholder.clone(), index));
+        self.identifier_expression(span, &placeholder)
+    }
+
+    fn resolve_pending_markers(
+        &mut self,
+        span: oxc_span::Span,
+        element_id: &str,
+        declarations: &mut std::vec::Vec<Statement<'a>>,
+        operations: &mut [Statement<'a>],
+    ) {
+        if self.pending_markers.is_empty() {
+            return;
+        }
+        let mut renames = std::collections::HashMap::new();
+        for (placeholder, index) in std::mem::take(&mut self.pending_markers) {
+            let walked = self
+                .child_walk_names
+                .iter()
+                .find(|(walked_index, _)| *walked_index == index)
+                .map(|(_, name)| name.clone());
+            let name = match walked {
+                Some(name) => name,
+                None => {
+                    let name = self.next_element_id();
+                    let lookup = self.child_node_expression(span, element_id, index);
+                    declarations.push(self.variable_statement(span, &name, lookup));
+                    self.child_walk_names.push((index, name.clone()));
+                    name
+                }
+            };
+            renames.insert(placeholder, name);
+        }
+        let mut renamer = MarkerRenamer {
+            ast: self.ast(),
+            renames: &renames,
+        };
+        for statement in operations.iter_mut() {
+            oxc_ast_visit::VisitMut::visit_statement(&mut renamer, statement);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -101,6 +172,7 @@ impl<'a> AstDomTransform<'a, '_> {
                 JSXChild::Text(text) => {
                     let text = trim_jsx_text(&text.value);
                     if !text.is_empty() {
+                        self.next_placeholder = None;
                         template.push_both(&escape_html_text(&text));
                         if !in_text_run {
                             // Babel allocates a positional id for text nodes
@@ -122,7 +194,7 @@ impl<'a> AstDomTransform<'a, '_> {
                                     &name,
                                     lookup,
                                 ));
-                                self.last_child_walk = Some((name, child_node_index));
+                                self.record_child_walk(name, child_node_index);
                                 child_node_index += 1;
                             }
                             in_text_run = true;
@@ -131,6 +203,9 @@ impl<'a> AstDomTransform<'a, '_> {
                 }
                 JSXChild::Element(child) => {
                     in_text_run = false;
+                    if !is_component_name(&child.opening_element.name) {
+                        self.next_placeholder = None;
+                    }
                     if self.hydratable
                         && !is_component_name(&child.opening_element.name)
                         && element_name(&child.opening_element.name)? == "head"
@@ -248,7 +323,7 @@ impl<'a> AstDomTransform<'a, '_> {
                                 &child_tag,
                             );
                             declarations.push(self.variable_statement(element.span, &name, lookup));
-                            self.last_child_walk = Some((name, child_node_index));
+                            self.record_child_walk(name, child_node_index);
                             child_node_index += 1;
                         }
                     } else {
@@ -275,7 +350,7 @@ impl<'a> AstDomTransform<'a, '_> {
                             operations,
                             dynamics,
                         )?;
-                        self.last_child_walk = Some((child_id.clone(), child_node_index));
+                        self.record_child_walk(child_id.clone(), child_node_index);
                         previous_html_child = Some(child_id);
                         child_node_index += 1;
                     }
@@ -286,6 +361,7 @@ impl<'a> AstDomTransform<'a, '_> {
                         continue;
                     }
                     if let Some(value) = self.static_jsx_expression_value(&container.expression) {
+                        self.next_placeholder = None;
                         // Frozen into the template string.
                         self.semantic_trace.value(
                             container.expression.span(),
@@ -308,7 +384,7 @@ impl<'a> AstDomTransform<'a, '_> {
                                     &name,
                                     lookup,
                                 ));
-                                self.last_child_walk = Some((name, child_node_index));
+                                self.record_child_walk(name, child_node_index);
                                 child_node_index += 1;
                             }
                             in_text_run = true;
@@ -325,21 +401,28 @@ impl<'a> AstDomTransform<'a, '_> {
                     // always use `<!$><!/>` marker pairs instead.
                     let shared_marker_name = if !self.hydratable
                         && !per_slot
-                        && has_previous_static_text(&element.children[..index])
-                        && has_next_static_text(&element.children[run_end..])
+                        && self.run_boxed_by_text(&element.children, index, run_end)
                     {
-                        template.push_both("<!>");
-                        let marker_name = self.next_element_id();
-                        let lookup =
-                            self.child_walk_expression(element.span, element_id, child_node_index);
-                        declarations.push(self.variable_statement(
-                            element.span,
-                            &marker_name,
-                            lookup,
-                        ));
-                        self.last_child_walk = Some((marker_name.clone(), child_node_index));
-                        child_node_index += 1;
-                        Some(marker_name)
+                        if let Some(existing) = self.next_placeholder.clone() {
+                            Some(existing)
+                        } else {
+                            template.push_both("<!>");
+                            let marker_name = self.next_element_id();
+                            let lookup = self.child_walk_expression(
+                                element.span,
+                                element_id,
+                                child_node_index,
+                            );
+                            declarations.push(self.variable_statement(
+                                element.span,
+                                &marker_name,
+                                lookup,
+                            ));
+                            self.record_child_walk(marker_name.clone(), child_node_index);
+                            child_node_index += 1;
+                            self.next_placeholder = Some(marker_name.clone());
+                            Some(marker_name)
+                        }
                     } else {
                         None
                     };
@@ -348,6 +431,9 @@ impl<'a> AstDomTransform<'a, '_> {
                         element.children[index..run_end].iter().enumerate()
                     {
                         let run_index = index + run_offset;
+                        if !is_retained_child(dynamic_child) {
+                            continue;
+                        }
                         let JSXChild::ExpressionContainer(container) = dynamic_child else {
                             return Err(Error::from_reason(
                                 "Dynamic child run included a non-expression child",
@@ -618,38 +704,24 @@ impl<'a> AstDomTransform<'a, '_> {
                 declarations,
             );
         }
-        if has_previous_static_text(&children[..index])
-            && has_next_static_text(&children[following_start..])
-        {
-            let previous_component = children[..index].iter().rev().find(|child| match child {
-                JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-                JSXChild::ExpressionContainer(container) => {
-                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                }
-                _ => true,
-            });
-            if matches!(
-                previous_component,
-                Some(JSXChild::Element(previous))
-                    if is_component_name(&previous.opening_element.name)
-            ) {
-                if let Some((name, _)) = self.last_child_walk.as_ref() {
-                    return Some(InsertMarker {
-                        marker: self.identifier_expression(span, name),
-                        initial: None,
-                    });
-                }
+        if self.run_boxed_by_text(children, index, following_start) {
+            if let Some(existing) = self.next_placeholder.clone() {
+                return Some(InsertMarker {
+                    marker: self.identifier_expression(span, &existing),
+                    initial: None,
+                });
             }
+            let marker = self.per_slot_marker(
+                children,
+                index,
+                span,
+                element_id,
+                child_node_index,
+                template,
+                declarations,
+            );
             return Some(InsertMarker {
-                marker: self.per_slot_marker(
-                    children,
-                    index,
-                    span,
-                    element_id,
-                    child_node_index,
-                    template,
-                    declarations,
-                ),
+                marker,
                 initial: None,
             });
         }
@@ -669,7 +741,7 @@ impl<'a> AstDomTransform<'a, '_> {
         }
         if has_following_static_content(&children[following_start..]) {
             return Some(InsertMarker {
-                marker: self.child_walk_expression(span, element_id, *child_node_index),
+                marker: self.deferred_marker(span, *child_node_index),
                 initial: None,
             });
         }
@@ -724,7 +796,7 @@ impl<'a> AstDomTransform<'a, '_> {
         // `<!$>`/`<!/>` pair; later positional walks in this parent must chain
         // from the end marker node `getNextMarker` located, not from the root.
         self.hydration_walk_anchor = Some((marker_name.clone(), *child_node_index + 1));
-        self.last_child_walk = Some((marker_name.clone(), *child_node_index + 1));
+        self.record_child_walk(marker_name.clone(), *child_node_index + 1);
         *child_node_index += 2;
         Some(InsertMarker {
             marker: self.identifier_expression(span, &marker_name),
@@ -746,20 +818,27 @@ impl<'a> AstDomTransform<'a, '_> {
         if !self.slot_boxed_by_text(children, index)
             && self.next_child_is_template_node(children, index)
         {
-            return self.child_walk_expression(span, element_id, *child_node_index);
+            return self.deferred_marker(span, *child_node_index);
         }
         template.push_both("<!>");
         let marker_name = self.next_element_id();
         let lookup = self.child_walk_expression(span, element_id, *child_node_index);
         declarations.push(self.variable_statement(span, &marker_name, lookup));
-        self.last_child_walk = Some((marker_name.clone(), *child_node_index));
+        self.record_child_walk(marker_name.clone(), *child_node_index);
         *child_node_index += 1;
+        self.next_placeholder = Some(marker_name.clone());
         self.identifier_expression(span, &marker_name)
     }
 
     /// Nearest template-contributing sibling on both sides is text (mirrors
     /// the Babel generate's `wrappedByText`): dynamic slots and components are
     /// transparent to the walk; a native element or slot-free boundary stops it.
+    /// Babel's `wrappedByText` for the dynamic children `index..end`.
+    fn run_boxed_by_text(&self, children: &[JSXChild<'a>], index: usize, end: usize) -> bool {
+        self.nearest_template_sibling_is_text(children[..index].iter().rev())
+            && self.nearest_template_sibling_is_text(children[end..].iter())
+    }
+
     fn slot_boxed_by_text(&self, children: &[JSXChild<'a>], index: usize) -> bool {
         self.nearest_template_sibling_is_text(children[..index].iter().rev())
             && self.nearest_template_sibling_is_text(children[index + 1..].iter())
@@ -988,29 +1067,16 @@ fn has_following_static_content(children: &[JSXChild<'_>]) -> bool {
     })
 }
 
-fn has_previous_static_text(children: &[JSXChild<'_>]) -> bool {
-    children.iter().rev().any(|child| match child {
-        JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-        JSXChild::ExpressionContainer(container) => {
-            static_jsx_expression(&container.expression, None).is_some()
-        }
-        _ => false,
-    })
-}
-
-fn has_next_static_text(children: &[JSXChild<'_>]) -> bool {
-    children.iter().any(|child| match child {
-        JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-        JSXChild::ExpressionContainer(container) => {
-            static_jsx_expression(&container.expression, None).is_some()
-        }
-        _ => false,
-    })
-}
-
 fn dynamic_run_end(children: &[JSXChild<'_>], start: usize) -> usize {
     let mut index = start;
+    let mut end = start;
     while index < children.len() {
+        if !is_retained_child(&children[index]) {
+            // Babel's `filterChildren` drops line-break whitespace and empty
+            // expressions, so they do not end a run of dynamic children.
+            index += 1;
+            continue;
+        }
         let JSXChild::ExpressionContainer(container) = &children[index] else {
             break;
         };
@@ -1020,6 +1086,30 @@ fn dynamic_run_end(children: &[JSXChild<'_>], start: usize) -> usize {
             break;
         }
         index += 1;
+        end = index;
     }
-    index
+    end
+}
+
+fn is_retained_child(child: &JSXChild<'_>) -> bool {
+    match child {
+        JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
+        JSXChild::ExpressionContainer(container) => {
+            !matches!(container.expression, JSXExpression::EmptyExpression(_))
+        }
+        _ => true,
+    }
+}
+
+struct MarkerRenamer<'r, 'a> {
+    ast: oxc_ast::AstBuilder<'a>,
+    renames: &'r std::collections::HashMap<String, String>,
+}
+
+impl<'a> oxc_ast_visit::VisitMut<'a> for MarkerRenamer<'_, 'a> {
+    fn visit_identifier_reference(&mut self, ident: &mut oxc_ast::ast::IdentifierReference<'a>) {
+        if let Some(name) = self.renames.get(ident.name.as_str()) {
+            ident.name = self.ast.ident(name);
+        }
+    }
 }

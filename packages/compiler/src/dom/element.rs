@@ -67,6 +67,21 @@ pub(crate) struct AstDomTransform<'a, 'source> {
     /// (`getFirstChild`/`getNextSibling`) chain from it by name — the plain
     /// member walks re-derive from the root instead (equalized by traversal).
     pub(crate) last_child_walk: Option<(String, usize)>,
+    /// Babel's `nextPlaceholder`: the `<!>` placeholder of the current
+    /// parent's text-boxed dynamic run, shared by every consecutive dynamic
+    /// child (expressions, components, spreads) until a positional node or a
+    /// template-inlined child ends the run.
+    pub(crate) next_placeholder: Option<String>,
+    /// Positional walk variables declared for the current parent, by template
+    /// index. Deferred insert markers resolve against them.
+    pub(crate) child_walk_names: std::vec::Vec<(usize, String)>,
+    /// Insert markers of the current parent that name a template node not yet
+    /// walked: `(placeholder identifier, template index)`. Babel passes the
+    /// node's walk variable (`nextChild`), which is captured before any insert
+    /// runs; a root-relative path evaluated at insert time would see nodes an
+    /// earlier insert of the same parent added.
+    pub(crate) pending_markers: std::vec::Vec<(String, usize)>,
+    pub(crate) pending_marker_index: usize,
     /// Whether the current template root saw a delegated event handler or a
     /// spread (which may carry one); consumed at the root to emit a single
     /// `runHydrationEvents()` after setup.
@@ -157,6 +172,10 @@ impl<'a, 'source> AstDomTransform<'a, 'source> {
             semantic_trace: crate::semantic_trace::TraceRecorder::disabled(),
             hydration_walk_anchor: None,
             last_child_walk: None,
+            next_placeholder: None,
+            child_walk_names: std::vec::Vec::new(),
+            pending_markers: std::vec::Vec::new(),
+            pending_marker_index: 0,
             has_hydratable_event: false,
             element_index: 0,
             this_index: 0,
