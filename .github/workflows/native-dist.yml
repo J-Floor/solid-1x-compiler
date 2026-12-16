@@ -1,85 +1,119 @@
-# Packaged native distributions of the compiler for consumers that pin
-# release assets by digest (J-OS: packages/native/pin.json). One archive per
-# target: index.js, types.d.ts, package.json, the binding and its SHA-256.
-# index.js loads that binding and nothing else.
-#
-# A tag `jos-v<version>` publishes the archives and SHA256SUMS to the release
-# of that tag. Archives are built with fixed ordering, owners and timestamps.
+# J-Floor fork: on a jos-v* tag, builds the packaged compiler distribution
+# (index.js, types.d.ts, package.json, the binding and its SHA-256) for four
+# platforms with packages/compiler/scripts/build-dist.sh, the script a
+# consumer runs to reproduce a build locally, and attaches the archives,
+# SHA256SUMS, the J-OS pin rows (pin-rows.json) and build provenance
+# attestations to a GitHub Release. J-OS pins each archive by digest
+# (packages/native/pin.json) and checks it before loading.
 name: native-dist
+
+permissions: {}
 
 on:
   push:
     tags: ["jos-v*"]
-  workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
         include:
-          - target: linux-x64-gnu
-            runner: ubuntu-24.04
-          - target: linux-arm64-gnu
-            runner: ubuntu-24.04-arm
-          - target: darwin-arm64
-            runner: macos-15
-          - target: darwin-x64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+          - platform: linux-x64
+            os: ubuntu-24.04
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+          - platform: darwin-arm64
+            os: macos-15
+          - platform: darwin-x64
+            os: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.97
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: 11.1.1
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # --ignore-scripts: the Babel oracle's `prepare` script is not needed to
-      # build or package the binding.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build the binding
-        working-directory: packages/compiler
-        run: pnpm run build
-      - name: Loader tests
-        working-directory: packages/compiler
-        run: pnpm exec jest __tests__/binding-loader.test.js __tests__/transform.test.js
-      - name: Stage and archive
+          persist-credentials: false
+
+      # The version in rust-toolchain.toml, installed explicitly. No build
+      # cache: a release builds from the tagged source alone.
+      - name: Install the pinned Rust toolchain
+        shell: bash
         run: |
-          name="dom-expressions-compiler-${{ matrix.target }}"
-          mkdir -p "out/$name"
-          cd packages/compiler
-          cp index.js types.d.ts package.json "compiler.${{ matrix.target }}.node" \
-            "compiler.${{ matrix.target }}.node.sha256" ../../LICENSE "../../out/$name/"
-          cd ../../out
-          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf "$name.tar" "$name" 2>/dev/null \
-            || gtar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf "$name.tar" "$name"
-          gzip -n -9 "$name.tar"
-      - uses: actions/upload-artifact@v4
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup default "$channel"
+          rustc --version
+
+      - name: Build the distribution
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          packages/compiler/scripts/build-dist.sh "$PLATFORM" dist | tee "dist/pin-row-$PLATFORM.json"
+
+      - name: The packaged binding loads and compiles
+        shell: bash
+        run: |
+          node -e 'const c = require("./packages/compiler"); if (!c.transform("<a/>", { moduleName: "r-dom", filename: "/x.jsx" }).code.includes("_$template")) process.exit(1)'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dom-expressions-compiler-${{ matrix.target }}
-          path: out/dom-expressions-compiler-${{ matrix.target }}.tar.gz
+          name: dist-${{ matrix.platform }}
+          path: dist/
           if-no-files-found: error
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/jos-v')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: dist
+          pattern: dist-*
           merge-multiple: true
-      - name: Checksums
+          path: dist
+
+      - name: Checksums and pin rows
+        shell: bash
         working-directory: dist
-        run: sha256sum dom-expressions-compiler-*.tar.gz | tee SHA256SUMS
-      - name: Publish
+        run: |
+          set -euo pipefail
+          sha256sum dom-expressions-compiler-*.tar.gz | tee SHA256SUMS
+          python3 - <<'PY'
+          import glob, json
+          rows = {}
+          for path in sorted(glob.glob("pin-row-*.json")):
+              rows[path[len("pin-row-"):-len(".json")]] = json.load(open(path))
+          json.dump(rows, open("pin-rows.json", "w"), indent="\t")
+          PY
+          rm pin-row-*.json
+          cat pin-rows.json
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/dom-expressions-compiler-*.tar.gz
+            dist/SHA256SUMS
+            dist/pin-rows.json
+
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Packaged compiler bindings; pin by SHA256SUMS."
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --notes "Packaged compiler bindings built from \`$SHA\` by packages/compiler/scripts/build-dist.sh. Pin each platform's row from pin-rows.json."

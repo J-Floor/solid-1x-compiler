@@ -16,3 +16,4 @@ packages/compiler/wasi-worker*.mjs
 # rollup output in the Babel oracle
 packages/babel-plugin-jsx-dom-expressions/index.js
 packages/babel-plugin-jsx-dom-expressions/dist/
+/dist/
