@@ -498,7 +498,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             // arrays (Babel's `createTemplate` for SSR).
             let init = if parts.len() == 1 {
                 self.ast()
-                    .expression_string_literal(SPAN, self.ast().atom(&parts[0]), None)
+                    .expression_string_literal(SPAN, self.ast().str(&parts[0]), None)
             } else {
                 self.template_array_expression(SPAN, &parts)
             };
@@ -522,7 +522,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             self.ast().vec_from_iter(parts.iter().map(|part| {
                 oxc_ast::ast::ArrayExpressionElement::StringLiteral(
                     self.ast()
-                        .alloc_string_literal(span, self.ast().atom(part), None),
+                        .alloc_string_literal(span, self.ast().str(part), None),
                 )
             })),
         )
@@ -840,7 +840,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     (
                         self.ast().expression_string_literal(
                             attr.span,
-                            self.ast().atom(&value),
+                            self.ast().str(&value),
                             None,
                         ),
                         false,
@@ -1038,7 +1038,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         oxc_ast::ast::LogicalOperator::Or,
                         self.ast().expression_string_literal(
                             container.span,
-                            self.ast().atom(""),
+                            self.ast().str(""),
                             None,
                         ),
                     ));
@@ -1103,7 +1103,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         values.push(ChildValue {
                             value: self.ast().expression_string_literal(
                                 span,
-                                self.ast().atom(&value),
+                                self.ast().str(&value),
                                 None,
                             ),
                             dynamic: false,
@@ -1266,7 +1266,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let args = self.ast().vec_from_array([
             Argument::StringLiteral(self.ast().alloc_string_literal(
                 element.span,
-                self.ast().atom(&tag_name),
+                self.ast().str(&tag_name),
                 None,
             )),
             expression_to_argument(props),
@@ -1396,7 +1396,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         &name,
                         self.ast().expression_string_literal(
                             attr.span,
-                            self.ast().atom(&value),
+                            self.ast().str(&value),
                             None,
                         ),
                     ),
@@ -1447,7 +1447,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     if !text.is_empty() {
                         nodes.push(self.ast().expression_string_literal(
                             span,
-                            self.ast().atom(&text),
+                            self.ast().str(&text),
                             None,
                         ));
                     }
@@ -1571,7 +1571,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
 
     fn marker_string(&self, span: Span, marker: &str) -> Expression<'a> {
         self.ast()
-            .expression_string_literal(span, self.ast().atom(marker), None)
+            .expression_string_literal(span, self.ast().str(marker), None)
     }
 
     pub(crate) fn lower_fragment(&mut self, fragment: &JSXFragment<'a>) -> Result<Expression<'a>> {
@@ -1683,7 +1683,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                             oxc_ast::ast::LogicalOperator::Or,
                             self.ast().expression_string_literal(
                                 plan.span,
-                                self.ast().atom(""),
+                                self.ast().str(""),
                                 None,
                             ),
                         ),
@@ -1703,7 +1703,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         plans[first].value = if values.is_empty() {
             PlanValue::Expr(self.ast().expression_string_literal(
                 plans[first].span,
-                self.ast().atom(&quasis[0]),
+                self.ast().str(&quasis[0]),
                 None,
             ))
         } else if values.len() == 1 && quasis[0].is_empty() && quasis[1].is_empty() {
@@ -1755,7 +1755,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             PlanValue::Literal(text) => {
                 if reserved || child_properties(&key) {
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(&text), None)
+                        .expression_string_literal(span, self.ast().str(&text), None)
                 } else {
                     if key == "$ServerOnly" {
                         return Ok(());
@@ -1852,7 +1852,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 "_$ssrAttribute",
                 vec![
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(name), None),
+                        .expression_string_literal(span, self.ast().str(name), None),
                     expression,
                     self.ast().expression_boolean_literal(span, true),
                 ],
@@ -1868,7 +1868,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     "_$ssrAttribute",
                     vec![
                         self.ast()
-                            .expression_string_literal(span, self.ast().atom(name), None),
+                            .expression_string_literal(span, self.ast().str(name), None),
                         expression,
                         self.ast().expression_boolean_literal(span, true),
                     ],
@@ -1953,7 +1953,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         self.uses_ssr_attribute = true;
         let name_literal = self
             .ast()
-            .expression_string_literal(span, self.ast().atom(&name), None);
+            .expression_string_literal(span, self.ast().str(&name), None);
         let attr = self.helper_call(
             span,
             "_$ssrAttribute",
@@ -2008,7 +2008,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     key,
                     oxc_ast::ast::BinaryOperator::Addition,
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(":"), None),
+                        .expression_string_literal(span, self.ast().str(":"), None),
                 );
                 self.helper_call(span, "_$ssrStyleProperty", vec![prefix, value_escaped])
             } else {
@@ -2017,7 +2017,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 let prefix = format!("{}{}:", if index > 0 { ";" } else { "" }, key);
                 let prefix =
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(&prefix), None);
+                        .expression_string_literal(span, self.ast().str(&prefix), None);
                 self.helper_call(span, "_$ssrStyleProperty", vec![prefix, value_escaped])
             };
             parts.push(part);
@@ -2057,7 +2057,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             if values.is_empty() {
                 return self.ast().expression_string_literal(
                     span,
-                    self.ast().atom(&quasis[0]),
+                    self.ast().str(&quasis[0]),
                     None,
                 );
             }
@@ -2139,10 +2139,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 continue;
             }
             let key_expression = match static_key {
-                Some(key) => {
-                    self.ast()
-                        .expression_string_literal(span, self.ast().atom(&key), None)
-                }
+                Some(key) => self
+                    .ast()
+                    .expression_string_literal(span, self.ast().str(&key), None),
                 None => self.escaped_classlist_key(span, property),
             };
             values.push(
@@ -2151,7 +2150,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     property.value.clone_in(self.allocator),
                     key_expression,
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(""), None),
+                        .expression_string_literal(span, self.ast().str(""), None),
                 ),
             );
             quasis.push(if is_last {
@@ -2190,7 +2189,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let elements =
             self.ast()
                 .vec_from_iter(quasis.into_iter().enumerate().map(|(index, raw)| {
-                    let atom = self.ast().atom(&raw);
+                    let atom = self.ast().str(&raw);
                     self.ast().template_element(
                         SPAN,
                         oxc_ast::ast::TemplateElementValue {
@@ -2222,7 +2221,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 value,
                 oxc_ast::ast::LogicalOperator::Or,
                 self.ast()
-                    .expression_string_literal(span, self.ast().atom(" "), None),
+                    .expression_string_literal(span, self.ast().str(" "), None),
             )
         } else {
             value
@@ -2574,7 +2573,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     let escaped = escape_static(&literal.value);
                     *value = self.ast().expression_string_literal(
                         literal.span,
-                        self.ast().atom(&escaped),
+                        self.ast().str(&escaped),
                         None,
                     );
                 }
@@ -2585,7 +2584,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     let escaped = escape_static(&template.quasis[0].value.raw);
                     *value = self.ast().expression_string_literal(
                         template.span,
-                        self.ast().atom(&escaped),
+                        self.ast().str(&escaped),
                         None,
                     );
                 }

@@ -120,7 +120,7 @@ pub(crate) fn lower_component_with_setup<'a, C: ComponentLower<'a>>(
                 let span = value.span;
                 let value = decode_html_entities(&value.value);
                 (
-                    ast.expression_string_literal(span, ast.atom(&value), None),
+                    ast.expression_string_literal(span, ast.str(&value), None),
                     false,
                     false,
                 )

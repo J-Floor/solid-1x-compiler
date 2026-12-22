@@ -378,7 +378,7 @@ impl<'a> AstDomTransform<'a, '_> {
             PlanValue::Expr(expression) => expression,
             PlanValue::Literal(value) => {
                 self.ast()
-                    .expression_string_literal(span, self.ast().atom(&value), None)
+                    .expression_string_literal(span, self.ast().str(&value), None)
             }
             PlanValue::None if plan.key.starts_with("use:") => {
                 self.ast().expression_boolean_literal(span, true)
@@ -475,7 +475,7 @@ impl<'a> AstDomTransform<'a, '_> {
                 vec![
                     self.identifier_expression(span, element_id),
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(event), None),
+                        .expression_string_literal(span, self.ast().str(event), None),
                     raw,
                 ],
             );
@@ -497,7 +497,7 @@ impl<'a> AstDomTransform<'a, '_> {
                 callee,
                 vec![
                     self.ast()
-                        .expression_string_literal(span, self.ast().atom(event), None),
+                        .expression_string_literal(span, self.ast().str(event), None),
                     raw,
                     self.ast().expression_boolean_literal(span, true),
                 ],
